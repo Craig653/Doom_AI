@@ -13,14 +13,46 @@ const SAVE_KEY = 'labyrinth_of_azathor_v2';
 const defaultSave = () => ({
   highestLevel: 1,
   hasUnlocked:  [true, false, false, false],
-  options: { musicVol:0.5, sfxVol:0.8, masterVol:0.7, mouseSens:1.0 },
+  options: {
+    musicVol:0.5, sfxVol:0.8, masterVol:0.7, mouseSens:1.0,
+    // ── Polish-pass additions (Steam build) ─────────────
+    difficulty:'normal',     // easy | normal | hard | nightmare
+    brightness:0.5,          // 0–1 gamma slider
+    fov:60,                  // 60–110 degrees
+    damageNumbers:true,      // floating damage popups
+    showFps:false,           // debug overlay
+    hitMarkers:true,         // crosshair tick on hit
+  },
   totalKills: 0,
   seenIntro:  false,
+  // ── Polish-pass additions ─────────────────────────────
+  achievements: {},          // { achId: unlockTimestampMs }
+  killsByType:  {},          // { enemyType: count }
+  bestTimes:    {},          // { levelNum: bestSeconds }
 });
+
+// Deep-merge defaults into loaded save so new fields appear after upgrades
+function _mergeDefaults(target, defaults) {
+  for (const k in defaults) {
+    if (defaults[k] && typeof defaults[k] === 'object' && !Array.isArray(defaults[k])) {
+      if (typeof target[k] !== 'object' || target[k] === null) target[k] = {};
+      _mergeDefaults(target[k], defaults[k]);
+    } else if (target[k] === undefined) {
+      target[k] = defaults[k];
+    }
+  }
+}
 let save = defaultSave();
 function loadSave() {
-  try { const raw=localStorage.getItem(SAVE_KEY); if (raw) save=Object.assign(defaultSave(),JSON.parse(raw)); }
-  catch(e) {}
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const def = defaultSave();
+      _mergeDefaults(parsed, def);
+      save = parsed;
+    }
+  } catch(e) {}
 }
 function writeSave() {
   try { localStorage.setItem(SAVE_KEY,JSON.stringify(save)); } catch(e) {}
@@ -49,6 +81,7 @@ let levelKills=0;
 const player = {
   x:1.5, y:1.5, dir:0,
   fov:Math.PI/3, speed:3.4, rot:2.2,
+  // fov is updated from save.options.fov on each beginLevel()
   hp:100, maxHp:100,
   weapon:0, unlocked:[true,false,false,false],
   fireCooldown:0, hurtFlash:0, muzzle:0, dead:false,
@@ -88,6 +121,7 @@ let cheatBuffer='';
 let cheatFeedback=0; // seconds to show cheat-activated message
 let cheatMsg='';
 let unlimitedAmmo=false;
+let godMode=false;        // HEALTH cheat — invincibility toggle
 let trackerActive=false;
 let mapOpen=false;
 
@@ -99,6 +133,10 @@ function isMenuState() {
 
 canvas.addEventListener('mousedown', e => {
   initAudio();
+  // Splash screen: any click skips
+  if (gameState===STATE.SPLASH)    { dismissSplash(); openMenu(STATE.MENU); return; }
+  // Confirm dialog intercepts everything
+  if (isConfirmOpen())             { confirmClick(e.offsetX, e.offsetY); return; }
   if (isMenuState())               { handleMenuClick(e.offsetX,e.offsetY); return; }
   if (gameState===STATE.STORY)     { advanceStory(); return; }
   if (gameState===STATE.LEVELEND)  { proceedToNextLevel(); return; }
@@ -117,18 +155,31 @@ document.addEventListener('mousemove', e=>{
 window.addEventListener('keydown', e=>{
   keys[e.key.toLowerCase()]=true;
   const k=e.key.toLowerCase();
+  // Splash screen: any key skips
+  if (gameState===STATE.SPLASH) { dismissSplash(); openMenu(STATE.MENU); return; }
+  // Confirm dialog intercepts everything (so Reset Save can't fire by accident)
+  if (isConfirmOpen()) { confirmKeydown(k); e.preventDefault(); return; }
+  // Quicksave / Quickload (always available in PLAY)
+  if (gameState===STATE.PLAY && k==='f5') { e.preventDefault(); quickSave(); return; }
+  if ((gameState===STATE.PLAY || gameState===STATE.MENU || gameState===STATE.PAUSED || gameState===STATE.GAMEOVER)
+      && k==='f9') { e.preventDefault(); quickLoad(); return; }
   if (isMenuState()) {
     // ── Cheat code: type CHEAT on the main menu ──────────────
     if (gameState===STATE.MENU && /^[a-zA-Z]$/.test(e.key)) {
-      cheatBuffer=(cheatBuffer+e.key.toUpperCase()).slice(-5);
-      if (cheatBuffer==='CHEAT') {
+      cheatBuffer=(cheatBuffer+e.key.toUpperCase()).slice(-6);
+      if (cheatBuffer.slice(-6)==='HEALTH') {
+        godMode=!godMode; cheatBuffer=''; cheatFeedback=5;
+        cheatMsg=godMode?'✓  HEALTH: INVINCIBILITY ENABLED':'✗  HEALTH: INVINCIBILITY DISABLED';
+        SFX.chapterClear();
+      }
+      else if (cheatBuffer.slice(-5)==='CHEAT') {
         save.highestLevel=CAMPAIGN.length;
         save.hasUnlocked=[true,true,true,true];
         writeSave(); cheatBuffer=''; cheatFeedback=5;
         cheatMsg='✓  CHEAT CODE: ALL LEVELS UNLOCKED';
         openMenu(STATE.MENU); SFX.chapterClear();
       }
-      if (cheatBuffer.slice(-3)==='GUN') {
+      else if (cheatBuffer.slice(-3)==='GUN') {
         unlimitedAmmo=true; cheatBuffer=''; cheatFeedback=5;
         cheatMsg='✓  GUN: UNLIMITED AMMO ENABLED'; SFX.chapterClear();
       }
@@ -167,6 +218,18 @@ window.addEventListener('keydown', e=>{
 });
 window.addEventListener('keyup', e=>{ keys[e.key.toLowerCase()]=false; });
 
+// ── Auto-pause on focus loss / tab hidden ─────────────────
+// Prevents enemies hammering player while alt-tabbed.
+// Also clears all "held" key states so the player doesn't keep moving.
+function _autoPause() {
+  for (const k in keys) keys[k] = false;
+  if (gameState===STATE.PLAY) pauseGame();
+}
+window.addEventListener('blur', _autoPause);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) _autoPause();
+});
+
 function cycleWeapon(dir) {
   let n=player.weapon;
   for (let i=0;i<4;i++) { n=(n+dir+4)%4; if (player.unlocked[n]) { player.weapon=n; break; } }
@@ -193,7 +256,11 @@ function openMenu(state) {
       { label:'OPTIONS',   action:()=>openMenu(STATE.OPTIONS) },
       { label:'STORY',     action:()=>{ storyKind='campaign'; storyScroll=0; storyRevealLine=0; storyRevealTimer=0; gameState=STATE.STORY; } },
       { label:'CREDITS',   action:()=>openMenu(STATE.CREDITS) },
-      { label:'RESET SAVE',action:()=>{ resetSave(); openMenu(STATE.MENU); } },
+      { label:'RESET SAVE',action:()=>openConfirm(
+          'RESET ALL PROGRESS?',
+          'This will erase your level progress, unlocks,\nachievements, and statistics permanently.',
+          ()=>{ resetSave(); openMenu(STATE.MENU); flash('PROGRESS RESET', true); }
+        ) },
     ];
   } else if (state===STATE.PAUSED) {
     menuChoices=[
@@ -203,10 +270,29 @@ function openMenu(state) {
     ];
   } else if (state===STATE.OPTIONS) {
     menuChoices=[
+      { label:'DIFFICULTY', kind:'choice',
+        get:()=>currentDifficulty().label,
+        getColor:()=>currentDifficulty().color,
+        prev:()=>cycleDifficulty(-1),
+        next:()=>cycleDifficulty( 1) },
       { label:'MASTER VOL', kind:'slider', get:()=>save.options.masterVol, set:v=>{ save.options.masterVol=v; applyVolumes(); } },
       { label:'MUSIC VOL',  kind:'slider', get:()=>save.options.musicVol,  set:v=>{ save.options.musicVol =v; applyVolumes(); } },
       { label:'SFX VOL',    kind:'slider', get:()=>save.options.sfxVol,    set:v=>{ save.options.sfxVol   =v; applyVolumes(); } },
       { label:'MOUSE SENS', kind:'slider', get:()=>save.options.mouseSens/2, set:v=>{ save.options.mouseSens=v*2; } },
+      { label:'BRIGHTNESS', kind:'slider', get:()=>save.options.brightness, set:v=>{ save.options.brightness=v; } },
+      { label:'FIELD OF VIEW', kind:'slider',
+        get:()=>(save.options.fov-60)/50,
+        set:v=>{ save.options.fov = 60 + Math.round(v*50); player.fov = save.options.fov*Math.PI/180; },
+        getDisplay:()=>save.options.fov+'°' },
+      { label:'DAMAGE NUMBERS', kind:'toggle',
+        get:()=>save.options.damageNumbers,
+        toggle:()=>{ save.options.damageNumbers=!save.options.damageNumbers; } },
+      { label:'HIT MARKERS', kind:'toggle',
+        get:()=>save.options.hitMarkers,
+        toggle:()=>{ save.options.hitMarkers=!save.options.hitMarkers; } },
+      { label:'SHOW FPS', kind:'toggle',
+        get:()=>save.options.showFps,
+        toggle:()=>{ save.options.showFps=!save.options.showFps; } },
       { label:'BACK', action:()=>{ writeSave(); openMenu(previousState===STATE.PAUSED?STATE.PAUSED:STATE.MENU); } },
     ];
   } else if (state===STATE.CREDITS) {
@@ -232,17 +318,26 @@ function openMenu(state) {
   }
 }
 
-function pickMenu(i) { const c=menuChoices[i]; if (!c||c.disabled) return; if (c.action) c.action(); }
+function pickMenu(i) {
+  const c=menuChoices[i]; if (!c||c.disabled) return;
+  if (c.kind==='toggle') { c.toggle(); writeSave(); SFX.menu(); return; }
+  if (c.kind==='choice') { c.next(); writeSave(); SFX.menu(); return; }
+  if (c.action) c.action();
+}
 
 function adjustOption(dir) {
-  const c=menuChoices[menuIndex];
-  if (c&&c.kind==='slider') { c.set(Math.max(0,Math.min(1,c.get()+dir*0.1))); writeSave(); SFX.menu(); }
+  const c=menuChoices[menuIndex]; if (!c) return;
+  if (c.kind==='slider') { c.set(Math.max(0,Math.min(1,c.get()+dir*0.1))); writeSave(); SFX.menu(); }
+  else if (c.kind==='choice') { (dir>0?c.next:c.prev)(); writeSave(); SFX.menu(); }
+  else if (c.kind==='toggle') { c.toggle(); writeSave(); SFX.menu(); }
 }
 function handleMenuClick(mx,my) {
   for (let i=0;i<menuChoices.length;i++) {
     const c=menuChoices[i];
     if (c._rect&&mx>=c._rect.x&&mx<=c._rect.x+c._rect.w&&my>=c._rect.y&&my<=c._rect.y+c._rect.h) {
       if (c.kind==='slider') { c.set(Math.max(0,Math.min(1,(mx-c._rect.x)/c._rect.w))); writeSave(); SFX.menu(); }
+      else if (c.kind==='toggle') { menuIndex=i; c.toggle(); writeSave(); SFX.menu(); }
+      else if (c.kind==='choice') { menuIndex=i; c.next(); writeSave(); SFX.menu(); }
       else { menuIndex=i; SFX.menuSel(); pickMenu(i); }
       return;
     }
@@ -375,6 +470,8 @@ function newLevelNow() {
   player.stamina=player.maxStamina;
   player.shielding=false; player.shieldFlash=0;
   player.hasMap=false;
+  // Apply per-save FOV (in radians)
+  player.fov = (save.options.fov || 60) * Math.PI / 180;
   trackerActive=false;
   mapOpen=false;
   levelEnding=false;
@@ -384,6 +481,9 @@ function newLevelNow() {
   spawnEntities();
   startMusic(currentLevelData.music);
   gameState=STATE.PLAY;
+  // Reset per-level stats and clear killer attribution
+  resetRunStats();
+  clearKiller();
   if (canvas.requestPointerLock) canvas.requestPointerLock();
 }
 
@@ -397,6 +497,19 @@ function gameOver() {
 // UPDATE LOOP
 // ============================================================
 function update(dt) {
+  // ── Polish modules tick every frame ─────────────────────
+  tickFps(dt);
+  updateToasts(dt);
+  updateHitMarker(dt);
+  updateDamageNumbers(dt);
+
+  if (gameState===STATE.SPLASH) {
+    tickSplash(dt);
+    // Auto-transition to main menu when splash finishes (2.6s)
+    if (!shouldShowSplash()) openMenu(STATE.MENU);
+    return;
+  }
+
   if (flashTimer>0)    flashTimer-=dt;
   if (cheatFeedback>0) cheatFeedback-=dt;
 
@@ -477,7 +590,7 @@ function update(dt) {
       if (e.range>0&&dist<e.range*0.4) tryMove(e,-dx/dist*e.speed*dt,-dy/dist*e.speed*dt,0.3);
       else if (dist>0.9)               tryMove(e, dx/dist*e.speed*dt,  dy/dist*e.speed*dt,0.3);
       if (e.range>0&&dist<e.range&&e.fireTimer===0) { enemyFire(e); e.fireTimer=e.fireCd*(0.7+Math.random()*0.6); }
-      if (e.dmg>0&&dist<1.1&&e.attackCd===0) { damagePlayer(e.dmg); e.attackCd=1.0; }
+      if (e.dmg>0&&dist<1.1&&e.attackCd===0) { damagePlayer(e.dmg, e); e.attackCd=1.0; }
     }
   }
 
@@ -490,7 +603,12 @@ function update(dt) {
       projectiles.splice(i,1); continue;
     }
     p.x=nx; p.y=ny;
-    if (Math.hypot(p.x-player.x,p.y-player.y)<0.5) { damagePlayer(p.dmg); projectiles.splice(i,1); }
+    if (Math.hypot(p.x-player.x,p.y-player.y)<0.5) {
+      // Synthesise a minimal "source enemy" so noteKiller can record name/type
+      const src = p.sourceType ? { type:p.sourceType, name:p.sourceName } : null;
+      damagePlayer(p.dmg, src);
+      projectiles.splice(i,1);
+    }
   }
 
   // Player projectiles
@@ -544,6 +662,7 @@ function update(dt) {
       player.weapon=p.weapon;
       SFX.weaponPickup(); flash('ACQUIRED: '+wep.name.toUpperCase());
       weaponPickups.splice(i,1);
+      checkAchievements({ event:'weapon', weapon:p.weapon });
     }
   }
 
@@ -572,7 +691,21 @@ function update(dt) {
       levelEnding=true;
       save.highestLevel=Math.max(save.highestLevel, levelNum+1);
       save.hasUnlocked=player.unlocked.slice();
+      // Best time tracking
+      const elapsed = runElapsedSec();
+      if (!save.bestTimes[levelNum] || elapsed < save.bestTimes[levelNum]) {
+        save.bestTimes[levelNum] = elapsed;
+      }
       writeSave();
+      // Achievement triggers — pass full level-clear context
+      checkAchievements({
+        event:'levelclear',
+        level:levelNum,
+        elapsedSec:elapsed,
+        damageTaken:_runStats.damageTaken,
+        shotsFired:_runStats.shotsFired,
+        shotsHit:_runStats.shotsHit,
+      });
       gameState=STATE.LEVELEND;
       if (document.pointerLockElement) document.exitPointerLock();
     } else {
@@ -593,6 +726,7 @@ function loop(t) {
   last=t;
   update(dt);
   switch (gameState) {
+    case STATE.SPLASH:     drawSplashScreen();   break;
     case STATE.MENU:       drawMainMenu();       break;
     case STATE.STORY:      drawStoryScreen();    break;
     case STATE.PLAY:       drawWorld();          break;
@@ -604,6 +738,9 @@ function loop(t) {
     case STATE.GAMEOVER:   drawGameOverScreen(); break;
     case STATE.VICTORY:    drawVictoryScreen();  break;
   }
+  // Toasts and confirm dialog draw on TOP of everything
+  drawToasts();
+  drawConfirmDialog();
   requestAnimationFrame(loop);
 }
 
@@ -617,5 +754,7 @@ resize();
 // ── Boot ──────────────────────────────────────────────────
 buildTextures();
 loadSprites();
-openMenu(STATE.MENU);
+// Splash screen plays once per session, then hands off to the main menu.
+if (shouldShowSplash()) gameState = STATE.SPLASH;
+else openMenu(STATE.MENU);
 requestAnimationFrame(loop);

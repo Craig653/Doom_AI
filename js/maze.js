@@ -206,26 +206,28 @@ function spawnEntities() {
 
 function spawnEnemy(x, y, type) {
   const t  = ENEMY_TYPES[type];
-  // Apply per-level difficulty multipliers
+  // Per-level chapter multipliers
   const sm = currentLevelData.speedMult || 1;
   const hm = currentLevelData.hpMult    || 1;
   const dm = currentLevelData.dmgMult   || 1;
-  const hp = Math.round(t.hp * hm);
+  // Player-selected difficulty multipliers (stack on top of chapter mults)
+  const D  = (typeof currentDifficulty === 'function') ? currentDifficulty() : { hp:1, dmg:1, speed:1, projSpeed:1 };
+  const hp = Math.round(t.hp * hm * D.hp);
   // Cap non-boss melee speed so enemies never outrun a walking player.
   // Bosses are exempt — they're scripted encounters where speed is intentional.
-  const rawSpeed = t.speed * sm;
+  const rawSpeed = t.speed * sm * D.speed;
   const cappedSpeed = t.isBoss ? rawSpeed : Math.min(rawSpeed, 2.4);
   enemies.push({
     x, y, type,
     hp, maxHp: hp,
     speed:    cappedSpeed,
-    dmg:      Math.round(t.dmg * dm),
+    dmg:      Math.round(t.dmg * dm * D.dmg),
     size:     t.size,
     range:    t.range,
     fireCd:   t.fireCd   || 0,
     fireTimer:Math.random() * 2,
-    projSpeed:t.projSpeed|| 0,
-    projDmg:  Math.round((t.projDmg||0) * dm),
+    projSpeed:(t.projSpeed||0) * D.projSpeed,
+    projDmg:  Math.round((t.projDmg||0) * dm * D.dmg),
     isBoss:   !!t.isBoss,
     name:     t.name || type,
     dead:false, attackCd:0, hurt:0, deathTimer:0,

@@ -8,6 +8,7 @@ const STATE = {
   PLAY:'play', PAUSED:'paused', LEVELEND:'levelend',
   GAMEOVER:'gameover', VICTORY:'victory',
   OPTIONS:'options', CREDITS:'credits', LEVELSELECT:'levelselect',
+  SPLASH:'splash',
 };
 
 // ============================================================

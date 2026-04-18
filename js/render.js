@@ -233,12 +233,20 @@ function drawWorld() {
 
   ctx.restore(); // end shake translate
 
+  // ── Damage numbers (world-space, before HUD) ─────────────
+  drawDamageNumbers();
+
+  // ── Brightness/gamma overlay (full-screen tint) ──────────
+  applyBrightness();
+
   // ── Weapon  ──────────────────────────────────────────────
   drawWeapon();
   drawHUD();
   drawMinimap();
   drawCrosshair();
+  drawHitMarker();
   drawEnemyTracker();
+  drawFps();
 
   // ── Vignette  ────────────────────────────────────────────
   const vig=ctx.createRadialGradient(W/2,H/2,H*0.18,W/2,H/2,H*0.82);
@@ -308,14 +316,28 @@ function drawEnemy(e, cd, sx, size, H) {
   const x0i = Math.floor(sx - w / 2);
   const ww  = Math.ceil(w);
 
-  // Z-buffer: sample left-quarter, centre, right-quarter.
-  // Skip if all three are wall-occluded — no clip path needed (fast).
-  const c1 = Math.max(0, Math.min(canvas.width - 1, x0i + (ww * 0.25) | 0));
-  const c2 = Math.max(0, Math.min(canvas.width - 1, sx | 0));
-  const c3 = Math.max(0, Math.min(canvas.width - 1, x0i + (ww * 0.75) | 0));
-  if ((zBuffer[c1] !== undefined && zBuffer[c1] < cd) &&
-      (zBuffer[c2] !== undefined && zBuffer[c2] < cd) &&
-      (zBuffer[c3] !== undefined && zBuffer[c3] < cd)) return;
+  // ── Per-column z-buffer occlusion ──────────────────────────
+  // Walk every screen column the sprite covers, accumulate runs
+  // of visible columns, and only blit those strips. This mirrors
+  // Doom's classic vertical-strip sprite renderer and prevents
+  // the "see whole enemy through a wall" bug that single-sample
+  // z-tests cause when a sprite is partly poking out from cover.
+  const W = canvas.width;
+  const ranges = [];
+  let runStart = -1;
+  for (let col = 0; col < ww; col++) {
+    const screenCol = x0i + col;
+    const occluded =
+      screenCol < 0 || screenCol >= W ||
+      (zBuffer[screenCol] !== undefined && zBuffer[screenCol] < cd);
+    if (occluded) {
+      if (runStart >= 0) { ranges.push([runStart, col]); runStart = -1; }
+    } else if (runStart < 0) {
+      runStart = col;
+    }
+  }
+  if (runStart >= 0) ranges.push([runStart, ww]);
+  if (ranges.length === 0) return; // every column behind a wall
 
   const shade = Math.max(0.2, 1 - cd / 18);
   const dy    = Math.floor(H / 2 - h / 2);
@@ -323,12 +345,12 @@ function drawEnemy(e, cd, sx, size, H) {
   if (e.dead) {
     const dt2  = Math.min(1, e.deathTimer / 0.6);
     const fade = Math.max(0, 1 - dt2);
-    drawSpriteHurt(img, x0i, dy, ww, Math.ceil(h), shade * 0.5, 0, fade);
+    drawSpriteHurt(img, x0i, dy, ww, Math.ceil(h), shade * 0.5, 0, fade, ranges);
     return;
   }
 
   const bob = Math.sin(e.walkPhase) * h * 0.025;
-  drawSpriteHurt(img, x0i, Math.floor(dy + bob), ww, Math.ceil(h), shade, e.hurt);
+  drawSpriteHurt(img, x0i, Math.floor(dy + bob), ww, Math.ceil(h), shade, e.hurt, undefined, ranges);
 }
 
 // ── Procedural silhouette fallback (used if sprite not loaded) ──
@@ -598,45 +620,403 @@ function drawWeapon() {
   const swayY=Math.abs(Math.sin(walkBob))*5;
   const cx2=W/2+swayX, cy=H-18+kick+swayY;
 
-  if (player.weapon===0) { // Pistol
-    ctx.fillStyle='#2a2a2a'; ctx.fillRect(cx2-28,cy-62,56,62);
-    ctx.fillStyle='#444';    ctx.fillRect(cx2-8, cy-112,16,54);
-    ctx.fillStyle='#1a1a1a'; ctx.fillRect(cx2-5, cy-118,10,8);
-    ctx.fillStyle='#555';    ctx.fillRect(cx2-30,cy-18,60,4);
-    ctx.fillStyle='#888';    ctx.fillRect(cx2-3, cy-100,6,3); // sight
-  } else if (player.weapon===1) { // Shotgun
-    ctx.fillStyle='#1e1006'; ctx.fillRect(cx2-44,cy-52,88,52);
-    ctx.fillStyle='#3a3a3a'; ctx.fillRect(cx2-18,cy-122,36,74);
-    ctx.fillStyle='#222';    ctx.fillRect(cx2-20,cy-128,40,10);
-    ctx.fillStyle='#2e1a08'; ctx.fillRect(cx2-46,cy-14,92,7);
-    ctx.fillStyle='#555';    ctx.fillRect(cx2-16,cy-70,32,4); // pump
-    ctx.fillStyle='#888';    ctx.fillRect(cx2-2, cy-110,4,3);
-  } else if (player.weapon===2) { // Plasma
-    ctx.fillStyle='#0a0a1e'; ctx.fillRect(cx2-48,cy-58,96,58);
-    ctx.fillStyle='#1a1a3a'; ctx.fillRect(cx2-14,cy-134,28,80);
-    const glow=0.28+0.28*Math.sin(performance.now()*0.012);
-    ctx.fillStyle='#6cf';    ctx.fillRect(cx2-8, cy-140,16,10);
-    ctx.fillStyle=`rgba(80,180,255,${glow})`; ctx.fillRect(cx2-6,cy-138,12,5);
-    ctx.fillStyle='rgba(0,150,255,0.18)';
-    ctx.beginPath(); ctx.arc(cx2,cy-135,22,0,Math.PI*2); ctx.fill();
-  } else { // Rocket Launcher
-    ctx.fillStyle='#333322'; ctx.fillRect(cx2-58,cy-52,116,48);
-    ctx.fillStyle='#1e1e1e'; ctx.fillRect(cx2-32,cy-145,64,94);
-    ctx.strokeStyle='#555'; ctx.lineWidth=2;
-    ctx.strokeRect(cx2-32,cy-145,64,94);
-    ctx.fillStyle='#555'; ctx.fillRect(cx2-28,cy-46,12,26);
-    ctx.fillStyle='#1a1a1a'; ctx.fillRect(cx2-30,cy-150,60,8); // barrel end
-  }
+  // ── Drop-shadow under every weapon for depth ────────────
+  ctx.fillStyle='rgba(0,0,0,0.55)';
+  ctx.beginPath();
+  ctx.ellipse(cx2+6, cy-6, 64, 10, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  if (player.weapon===0)      drawPistol(cx2, cy);
+  else if (player.weapon===1) drawShotgun(cx2, cy);
+  else if (player.weapon===2) drawPlasma(cx2, cy);
+  else                        drawRocketLauncher(cx2, cy);
 
   if (player.muzzle>0) {
     const fl=player.muzzle/0.08;
     let cc; if(player.weapon===2) cc=[80,200,255]; else if(player.weapon===3) cc=[255,140,40]; else cc=[255,230,60];
-    const gy=cy-(player.weapon===0?118:player.weapon===3?148:136);
-    ctx.fillStyle=`rgba(${cc[0]},${cc[1]},${cc[2]},${fl*0.9})`;
-    ctx.beginPath(); ctx.arc(cx2,gy,28*fl,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle=`rgba(255,200,50,${fl*0.6})`;
-    ctx.beginPath(); ctx.arc(cx2,gy,46*fl,0,Math.PI*2); ctx.fill();
+    const gy=cy-(player.weapon===0?156:player.weapon===3?150:player.weapon===2?148:140);
+    // Outer warm glow
+    ctx.fillStyle=`rgba(255,200,50,${fl*0.5})`;
+    ctx.beginPath(); ctx.arc(cx2,gy,52*fl,0,Math.PI*2); ctx.fill();
+    // Inner colored core
+    ctx.fillStyle=`rgba(${cc[0]},${cc[1]},${cc[2]},${fl*0.95})`;
+    ctx.beginPath(); ctx.arc(cx2,gy,30*fl,0,Math.PI*2); ctx.fill();
+    // White-hot center
+    ctx.fillStyle=`rgba(255,255,240,${fl*0.9})`;
+    ctx.beginPath(); ctx.arc(cx2,gy,12*fl,0,Math.PI*2); ctx.fill();
+    // Spark shards
+    ctx.strokeStyle=`rgba(255,220,120,${fl*0.85})`; ctx.lineWidth=2;
+    for (let i=0;i<6;i++) {
+      const a=i*Math.PI/3+performance.now()*0.02;
+      const r1=14*fl, r2=(28+Math.sin(i*1.7)*8)*fl;
+      ctx.beginPath();
+      ctx.moveTo(cx2+Math.cos(a)*r1, gy+Math.sin(a)*r1);
+      ctx.lineTo(cx2+Math.cos(a)*r2, gy+Math.sin(a)*r2);
+      ctx.stroke();
+    }
   }
+}
+
+// ── PISTOL: forward FPS view, barrel extending UP ──────────
+function drawPistol(cx, cy) {
+  // Walnut grip (front view — wider at top under frame)
+  ctx.fillStyle='#3a2418';
+  ctx.beginPath();
+  ctx.moveTo(cx-20, cy-50);
+  ctx.lineTo(cx+20, cy-50);
+  ctx.lineTo(cx+22, cy-2);
+  ctx.lineTo(cx-22, cy-2);
+  ctx.closePath(); ctx.fill();
+  // Grip left highlight
+  ctx.fillStyle='#5a3a26';
+  ctx.fillRect(cx-20, cy-50, 6, 48);
+  // Grip right shadow
+  ctx.fillStyle='#241008';
+  ctx.fillRect(cx+14, cy-50, 6, 48);
+  // Grip checkering (diagonal hatch)
+  ctx.strokeStyle='rgba(0,0,0,0.45)'; ctx.lineWidth=1;
+  for (let i=-16; i<20; i+=4) {
+    ctx.beginPath();
+    ctx.moveTo(cx+i,   cy-44);
+    ctx.lineTo(cx+i+8, cy-8);
+    ctx.stroke();
+  }
+  // Magazine baseplate
+  ctx.fillStyle='#1a1a1a'; ctx.fillRect(cx-22, cy-4, 44, 4);
+
+  // Frame / lower receiver (above grip, holds the trigger)
+  ctx.fillStyle='#2c2c2c'; ctx.fillRect(cx-26, cy-78, 52, 28);
+  ctx.fillStyle='#444';    ctx.fillRect(cx-26, cy-78, 52, 3);
+  ctx.fillStyle='#1a1a1a'; ctx.fillRect(cx-26, cy-53, 52, 3);
+  ctx.fillStyle='#3c3c3c'; ctx.fillRect(cx-26, cy-78, 4, 28);
+  ctx.fillStyle='#181818'; ctx.fillRect(cx+22, cy-78, 4, 28);
+
+  // Trigger guard (oval cutout)
+  ctx.fillStyle='#0a0a0a';
+  ctx.beginPath(); ctx.ellipse(cx, cy-60, 11, 9, 0, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle='#1a1a1a'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.ellipse(cx, cy-60, 11, 9, 0, 0, Math.PI*2); ctx.stroke();
+  // Trigger
+  ctx.fillStyle='#999'; ctx.fillRect(cx-3, cy-64, 6, 6);
+
+  // Slide rear (above frame — wider, with serrations on the sides)
+  ctx.fillStyle='#3c3c3c'; ctx.fillRect(cx-26, cy-110, 52, 32);
+  // Slide top highlight
+  ctx.fillStyle='#5c5c5c'; ctx.fillRect(cx-26, cy-110, 52, 4);
+  // Slide left & right edge shading
+  ctx.fillStyle='#4a4a4a'; ctx.fillRect(cx-26, cy-110, 4, 32);
+  ctx.fillStyle='#1a1a1a'; ctx.fillRect(cx+22, cy-110, 4, 32);
+  // Slide bottom shadow
+  ctx.fillStyle='#181818'; ctx.fillRect(cx-26, cy-81, 52, 3);
+  // Cocking serrations on both side faces
+  ctx.fillStyle='#1a1a1a';
+  for (let i=0; i<5; i++) {
+    ctx.fillRect(cx-24+i*2.5, cy-105, 1.2, 22);
+    ctx.fillRect(cx+15+i*2.5, cy-105, 1.2, 22);
+  }
+  // Rear sight notch (top of slide rear)
+  ctx.fillStyle='#222';    ctx.fillRect(cx-12, cy-114, 24, 5);
+  ctx.fillStyle='#0a0a0a'; ctx.fillRect(cx-3,  cy-113, 6, 4);
+  ctx.fillStyle='#dd4';    ctx.fillRect(cx-9,  cy-112, 2, 2); // tritium dot
+  ctx.fillStyle='#dd4';    ctx.fillRect(cx+7,  cy-112, 2, 2);
+
+  // Slide front bevel (narrows down toward barrel)
+  ctx.fillStyle='#3a3a3a';
+  ctx.beginPath();
+  ctx.moveTo(cx-26, cy-114);
+  ctx.lineTo(cx+26, cy-114);
+  ctx.lineTo(cx+16, cy-128);
+  ctx.lineTo(cx-16, cy-128);
+  ctx.closePath(); ctx.fill();
+  // Bevel left highlight
+  ctx.fillStyle='#5c5c5c';
+  ctx.beginPath();
+  ctx.moveTo(cx-26, cy-114);
+  ctx.lineTo(cx-22, cy-114);
+  ctx.lineTo(cx-13, cy-128);
+  ctx.lineTo(cx-16, cy-128);
+  ctx.closePath(); ctx.fill();
+
+  // ── BARREL extending UP from slide front ──────────────
+  // Barrel collar (where barrel meets slide)
+  ctx.fillStyle='#1a1a1a'; ctx.fillRect(cx-12, cy-132, 24, 5);
+  // Barrel cylinder body
+  ctx.fillStyle='#2a2a2a'; ctx.fillRect(cx-10, cy-156, 20, 24);
+  // Barrel left highlight
+  ctx.fillStyle='#4c4c4c'; ctx.fillRect(cx-10, cy-156, 4, 24);
+  // Barrel right shadow
+  ctx.fillStyle='#0c0c0c'; ctx.fillRect(cx+6,  cy-156, 4, 24);
+  // Subtle vertical highlight stripe
+  ctx.fillStyle='rgba(255,255,255,0.10)'; ctx.fillRect(cx-3, cy-156, 1.5, 24);
+
+  // Muzzle face (looking down the barrel — dark ellipse)
+  ctx.fillStyle='#1a1a1a';
+  ctx.beginPath(); ctx.ellipse(cx, cy-156, 10, 4, 0, 0, Math.PI*2); ctx.fill();
+  // Inner barrel rifling (deepest dark)
+  ctx.fillStyle='#000';
+  ctx.beginPath(); ctx.ellipse(cx, cy-156, 6, 2.5, 0, 0, Math.PI*2); ctx.fill();
+  // Top rim of muzzle (subtle highlight)
+  ctx.strokeStyle='rgba(180,180,180,0.5)'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.ellipse(cx, cy-156, 10, 4, 0, Math.PI, Math.PI*2); ctx.stroke();
+
+  // Front sight blade on top of barrel
+  ctx.fillStyle='#888'; ctx.fillRect(cx-2, cy-164, 4, 8);
+  ctx.fillStyle='#dd4'; ctx.fillRect(cx-1, cy-162, 2, 2);
+}
+
+// ── SHOTGUN: pump-action, walnut stock, ribbed pump ────────
+function drawShotgun(cx, cy) {
+  // Wooden stock (rear-down)
+  ctx.fillStyle='#2a1608';
+  ctx.beginPath();
+  ctx.moveTo(cx-46, cy-58);
+  ctx.lineTo(cx+8,  cy-58);
+  ctx.lineTo(cx+8,  cy-12);
+  ctx.lineTo(cx-50, cy-2);
+  ctx.closePath(); ctx.fill();
+  // Stock highlight (wood grain)
+  ctx.fillStyle='#4a2a14';
+  ctx.beginPath();
+  ctx.moveTo(cx-46, cy-58);
+  ctx.lineTo(cx-30, cy-58);
+  ctx.lineTo(cx-32, cy-6);
+  ctx.lineTo(cx-50, cy-2);
+  ctx.closePath(); ctx.fill();
+  // Wood grain striations
+  ctx.strokeStyle='rgba(0,0,0,0.30)'; ctx.lineWidth=1;
+  for (let i=0; i<5; i++) {
+    ctx.beginPath();
+    ctx.moveTo(cx-44+i*2, cy-56);
+    ctx.bezierCurveTo(cx-30+i*3, cy-40, cx-20+i*4, cy-22, cx-44+i*2, cy-6);
+    ctx.stroke();
+  }
+  // Stock rear butt-plate
+  ctx.fillStyle='#0a0a0a'; ctx.fillRect(cx-52, cy-14, 6, 14);
+
+  // Receiver (machined steel)
+  ctx.fillStyle='#3a3a3a'; ctx.fillRect(cx-2, cy-70, 30, 18);
+  ctx.fillStyle='#5a5a5a'; ctx.fillRect(cx-2, cy-70, 30, 3);
+  ctx.fillStyle='#1a1a1a'; ctx.fillRect(cx-2, cy-54, 30, 2);
+  // Trigger guard + trigger
+  ctx.strokeStyle='#1a1a1a'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(cx+8, cy-50, 9, 0.1, Math.PI-0.1, false); ctx.stroke();
+  ctx.fillStyle='#888'; ctx.fillRect(cx+5, cy-54, 6, 6);
+  // Loading port
+  ctx.fillStyle='#0a0a0a'; ctx.fillRect(cx+4, cy-62, 12, 5);
+
+  // Barrel (long, single)
+  ctx.fillStyle='#2c2c2c'; ctx.fillRect(cx-12, cy-128, 36, 60);
+  // Barrel left highlight
+  ctx.fillStyle='#4a4a4a'; ctx.fillRect(cx-12, cy-128, 4, 60);
+  // Barrel right shadow
+  ctx.fillStyle='#181818'; ctx.fillRect(cx+20, cy-128, 4, 60);
+  // Magazine tube under barrel
+  ctx.fillStyle='#222'; ctx.fillRect(cx-8, cy-66, 28, 8);
+  ctx.fillStyle='#3a3a3a'; ctx.fillRect(cx-8, cy-66, 28, 2);
+
+  // Ribbed pump grip (front handle)
+  ctx.fillStyle='#3c2008'; ctx.fillRect(cx-14, cy-88, 40, 22);
+  ctx.fillStyle='#5a3010';
+  for (let i=0; i<6; i++) ctx.fillRect(cx-12+i*7, cy-86, 4, 18);
+  ctx.strokeStyle='rgba(0,0,0,0.5)'; ctx.lineWidth=1;
+  ctx.strokeRect(cx-14, cy-88, 40, 22);
+
+  // Front bead sight
+  ctx.fillStyle='#888'; ctx.fillRect(cx+4, cy-132, 4, 5);
+  ctx.fillStyle='#dd4'; ctx.fillRect(cx+5, cy-131, 2, 2);
+
+  // Muzzle (dark void)
+  ctx.fillStyle='#0a0a0a'; ctx.beginPath();
+  ctx.ellipse(cx+6, cy-126, 8, 4, 0, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle='#555'; ctx.lineWidth=1.5; ctx.stroke();
+}
+
+// ── PLASMA RIFLE: glowing energy core, vented housing ──────
+function drawPlasma(cx, cy) {
+  const t = performance.now()*0.005;
+  const glow = 0.5 + 0.5*Math.sin(t*2);
+
+  // Underside grip / trigger housing
+  ctx.fillStyle='#181826'; ctx.fillRect(cx-18, cy-58, 30, 56);
+  ctx.fillStyle='#2c2c44'; ctx.fillRect(cx-18, cy-58, 30, 4);
+  // Diagonal grip texture
+  ctx.strokeStyle='rgba(80,120,180,0.4)'; ctx.lineWidth=1;
+  for (let i=0; i<10; i++) {
+    ctx.beginPath();
+    ctx.moveTo(cx-16, cy-50+i*5);
+    ctx.lineTo(cx+10, cy-54+i*5);
+    ctx.stroke();
+  }
+  // Trigger
+  ctx.strokeStyle='#0a0a14'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(cx-2, cy-50, 9, 0.1, Math.PI-0.1, false); ctx.stroke();
+  ctx.fillStyle='#7af'; ctx.fillRect(cx-5, cy-54, 6, 6);
+
+  // Main body (angular, sci-fi)
+  ctx.fillStyle='#1a1a30';
+  ctx.beginPath();
+  ctx.moveTo(cx-50, cy-78);
+  ctx.lineTo(cx+38, cy-78);
+  ctx.lineTo(cx+44, cy-58);
+  ctx.lineTo(cx-44, cy-58);
+  ctx.closePath(); ctx.fill();
+  // Body top highlight strip
+  ctx.fillStyle='#2e2e54'; ctx.fillRect(cx-50, cy-78, 88, 3);
+  // Body bottom shadow
+  ctx.fillStyle='#0a0a18'; ctx.fillRect(cx-44, cy-60, 88, 2);
+
+  // Glowing energy strip embedded in side
+  const stripGrad = ctx.createLinearGradient(cx-44, 0, cx+38, 0);
+  stripGrad.addColorStop(0,   `rgba(40,120,255,${0.3+glow*0.3})`);
+  stripGrad.addColorStop(0.5, `rgba(120,220,255,${0.7+glow*0.3})`);
+  stripGrad.addColorStop(1,   `rgba(40,120,255,${0.3+glow*0.3})`);
+  ctx.fillStyle = stripGrad;
+  ctx.fillRect(cx-44, cy-72, 82, 4);
+
+  // Cooling vents (top)
+  ctx.fillStyle='#0a0a14';
+  for (let i=0; i<5; i++) ctx.fillRect(cx-30+i*12, cy-86, 8, 8);
+  // Vent inner glow
+  ctx.fillStyle=`rgba(80,180,255,${0.4+glow*0.4})`;
+  for (let i=0; i<5; i++) ctx.fillRect(cx-29+i*12, cy-83, 6, 2);
+
+  // Barrel housing (forward)
+  ctx.fillStyle='#22223a'; ctx.fillRect(cx-16, cy-128, 32, 50);
+  ctx.fillStyle='#2e2e4e'; ctx.fillRect(cx-16, cy-128, 4, 50);
+  ctx.fillStyle='#0a0a14'; ctx.fillRect(cx+12, cy-128, 4, 50);
+
+  // Energy coils wrapping the barrel (3 rings)
+  for (let i=0; i<3; i++) {
+    const ry = cy-90-i*12;
+    ctx.strokeStyle=`rgba(100,200,255,${0.5+glow*0.4})`;
+    ctx.lineWidth=2;
+    ctx.beginPath(); ctx.ellipse(cx, ry, 18, 4, 0, 0, Math.PI*2); ctx.stroke();
+    ctx.fillStyle=`rgba(180,240,255,${0.7+glow*0.3})`;
+    ctx.fillRect(cx-2, ry-2, 4, 4);
+  }
+
+  // Glowing emitter lens at muzzle
+  const lensGrad = ctx.createRadialGradient(cx, cy-138, 2, cx, cy-138, 18);
+  lensGrad.addColorStop(0, `rgba(220,250,255,${0.85+glow*0.15})`);
+  lensGrad.addColorStop(0.4, `rgba(80,180,255,${0.7+glow*0.3})`);
+  lensGrad.addColorStop(1, 'rgba(20,60,140,0)');
+  ctx.fillStyle = lensGrad;
+  ctx.beginPath(); ctx.arc(cx, cy-138, 18, 0, Math.PI*2); ctx.fill();
+  // Lens core
+  ctx.fillStyle='#0a1828';
+  ctx.beginPath(); ctx.arc(cx, cy-134, 8, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle=`rgba(140,230,255,${0.8+glow*0.2})`;
+  ctx.beginPath(); ctx.arc(cx, cy-134, 5, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle='#fff';
+  ctx.beginPath(); ctx.arc(cx-1, cy-135, 2, 0, Math.PI*2); ctx.fill();
+}
+
+// ── ROCKET LAUNCHER: forward FPS view, tube extending UP ────
+function drawRocketLauncher(cx, cy) {
+  // Trigger grip + frame at the bottom
+  ctx.fillStyle='#2a2a1a'; ctx.fillRect(cx-26, cy-52, 52, 50);
+  ctx.fillStyle='#3a3a2a'; ctx.fillRect(cx-26, cy-52, 52, 4);
+  ctx.fillStyle='#3a3a2a'; ctx.fillRect(cx-26, cy-52, 4, 50);
+  ctx.fillStyle='#1a1a10'; ctx.fillRect(cx+22, cy-52, 4, 50);
+  // Trigger guard
+  ctx.fillStyle='#0a0a0a';
+  ctx.beginPath(); ctx.ellipse(cx, cy-26, 11, 13, 0, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle='#1a1a10'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.ellipse(cx, cy-26, 11, 13, 0, 0, Math.PI*2); ctx.stroke();
+  // Trigger
+  ctx.fillStyle='#888'; ctx.fillRect(cx-3, cy-32, 6, 8);
+
+  // ── TUBE main body extending UP (the launch barrel) ────
+  const tubeTop = cy-150, tubeBot = cy-52;
+  const tubeH = tubeBot - tubeTop;
+  // Mid color (cylinder face)
+  ctx.fillStyle='#3a3a22'; ctx.fillRect(cx-34, tubeTop, 68, tubeH);
+  // Left highlight (cylinder lit-side shading)
+  ctx.fillStyle='#5a5a3c'; ctx.fillRect(cx-34, tubeTop, 8, tubeH);
+  ctx.fillStyle='#6a6a48'; ctx.fillRect(cx-34, tubeTop, 3, tubeH);
+  // Right shadow (cylinder dark-side shading)
+  ctx.fillStyle='#1a1a10'; ctx.fillRect(cx+26, tubeTop, 8, tubeH);
+  ctx.fillStyle='#0a0a06'; ctx.fillRect(cx+31, tubeTop, 3, tubeH);
+  // Bottom seam where tube meets grip
+  ctx.fillStyle='#1a1a10'; ctx.fillRect(cx-34, tubeBot-3, 68, 3);
+
+  // Stenciled bands every ~30px
+  ctx.fillStyle='#1a1a10';
+  ctx.fillRect(cx-34, cy-90,  68, 2);
+  ctx.fillRect(cx-34, cy-120, 68, 2);
+  ctx.fillStyle='#5a5a3c';
+  ctx.fillRect(cx-34, cy-88,  68, 1);
+  ctx.fillRect(cx-34, cy-118, 68, 1);
+
+  // Hazard stripes near rear (around grip area)
+  ctx.fillStyle='#c84';
+  for (let i=0; i<10; i++) ctx.fillRect(cx-32+i*7, cy-72, 3, 8);
+  ctx.fillStyle='#1a1a10';
+  for (let i=0; i<10; i++) ctx.fillRect(cx-29+i*7, cy-72, 3, 8);
+
+  // Stenciled "MK-IV" label near middle (military serial vibe)
+  ctx.fillStyle='#1a1a10'; ctx.font='bold 9px "Courier New"';
+  ctx.fillText('MK-IV', cx-12, cy-100);
+
+  // Carrying handle on the right side of tube
+  ctx.fillStyle='#1a1a10';
+  ctx.fillRect(cx+34, cy-128, 8, 36);
+  ctx.fillRect(cx+34, cy-128, 12, 4);
+  ctx.fillRect(cx+34, cy-96,  12, 4);
+  // Handle highlight
+  ctx.fillStyle='#3a3a22'; ctx.fillRect(cx+35, cy-127, 2, 34);
+
+  // Front iron sight on top-left of tube
+  ctx.fillStyle='#1a1a10'; ctx.fillRect(cx-22, cy-160, 6, 14);
+  ctx.fillStyle='#888';    ctx.fillRect(cx-21, cy-160, 4, 4);
+  ctx.fillStyle='#dd4';    ctx.fillRect(cx-20, cy-159, 2, 2);
+
+  // ── TOP of tube — opening (looking down the launch tube) ──
+  // Outer rim
+  ctx.fillStyle='#2a2a1a';
+  ctx.beginPath(); ctx.ellipse(cx, tubeTop, 34, 11, 0, 0, Math.PI*2); ctx.fill();
+  // Rim highlight (top edge)
+  ctx.strokeStyle='#5a5a3c'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.ellipse(cx, tubeTop, 34, 11, 0, Math.PI, Math.PI*2); ctx.stroke();
+  // Rim shadow (bottom edge)
+  ctx.strokeStyle='#0a0a04'; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.ellipse(cx, tubeTop, 34, 11, 0, 0, Math.PI); ctx.stroke();
+  // Inner darkness (bore of the tube)
+  ctx.fillStyle='#0a0a04';
+  ctx.beginPath(); ctx.ellipse(cx, tubeTop+2, 28, 8, 0, 0, Math.PI*2); ctx.fill();
+
+  // Rocket nose visible inside the tube (peeking up)
+  // Warhead body (cone)
+  ctx.fillStyle='#a82a14';
+  ctx.beginPath();
+  ctx.moveTo(cx-14, tubeTop+2);
+  ctx.lineTo(cx,    tubeTop-12);
+  ctx.lineTo(cx+14, tubeTop+2);
+  ctx.closePath(); ctx.fill();
+  // Warhead left highlight
+  ctx.fillStyle='#d84a2a';
+  ctx.beginPath();
+  ctx.moveTo(cx-12, tubeTop+1);
+  ctx.lineTo(cx-2,  tubeTop-10);
+  ctx.lineTo(cx,    tubeTop+1);
+  ctx.closePath(); ctx.fill();
+  // Warhead tip
+  ctx.fillStyle='#f8a060';
+  ctx.beginPath();
+  ctx.arc(cx, tubeTop-12, 1.8, 0, Math.PI*2); ctx.fill();
+  // Yellow warning band around warhead base
+  ctx.fillStyle='#dd0';
+  ctx.beginPath();
+  ctx.moveTo(cx-11, tubeTop-2);
+  ctx.lineTo(cx-9,  tubeTop-5);
+  ctx.lineTo(cx+9,  tubeTop-5);
+  ctx.lineTo(cx+11, tubeTop-2);
+  ctx.closePath(); ctx.fill();
+
+  // Pulsing pilot-light glow inside the tube (charged & ready)
+  const pulse = 0.4 + 0.4*Math.sin(performance.now()*0.008);
+  ctx.fillStyle = `rgba(255,140,40,${pulse*0.5})`;
+  ctx.beginPath(); ctx.ellipse(cx, tubeTop+2, 24, 6, 0, 0, Math.PI*2); ctx.fill();
 }
 
 // ============================================================
@@ -775,6 +1155,26 @@ function drawHUD() {
     ctx.fillText(boss.name,W/2,26); ctx.textAlign='start';
   }
   if (muted) { ctx.fillStyle='#f80'; ctx.font='bold 10px "Courier New"'; ctx.fillText('MUTED',4,14); }
+
+  // Difficulty badge (top-left corner — small, unobtrusive)
+  const D = (typeof currentDifficulty === 'function') ? currentDifficulty() : null;
+  if (D) {
+    ctx.font = 'bold 10px "Courier New"';
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(4, 2, 80, 14);
+    ctx.fillStyle = D.color;
+    ctx.fillText(D.label, 8, 13);
+  }
+
+  // God-mode badge (HEALTH cheat) — pulses gold next to difficulty badge
+  if (typeof godMode !== 'undefined' && godMode) {
+    const pulse = 0.65 + 0.35*Math.sin(performance.now()*0.006);
+    ctx.font = 'bold 10px "Courier New"';
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(88, 2, 56, 14);
+    ctx.fillStyle = `rgba(255,210,80,${pulse})`;
+    ctx.fillText('GOD MODE', 92, 13);
+  }
 }
 
 // ============================================================

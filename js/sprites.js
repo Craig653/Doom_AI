@@ -83,7 +83,11 @@ const _sprOffCtx = _sprOff.getContext('2d');
 // shade  : 0-1 brightness (distance darkening)
 // hurtAmt: 0-1 red flash intensity
 // alpha  : 0-1 overall opacity (death fade); omit for 1
-function drawSpriteHurt(img, dx, dy, dw, dh, shade, hurtAmt, alpha) {
+// ranges : optional [[c0,c1], ...] of visible column spans (in dest px,
+//          relative to dx). When provided, only those strips are blitted —
+//          this is how we honor per-column z-buffer occlusion so wall-
+//          hidden parts of the sprite stay hidden.
+function drawSpriteHurt(img, dx, dy, dw, dh, shade, hurtAmt, alpha, ranges) {
   const iw = Math.ceil(dw), ih = Math.ceil(dh);
 
   // Expand offscreen canvas lazily (stays at billboard size — cheap)
@@ -114,8 +118,19 @@ function drawSpriteHurt(img, dx, dy, dw, dh, shade, hurtAmt, alpha) {
     _sprOffCtx.globalAlpha = 1;
   }
 
-  // Blit to main canvas (with optional death-fade alpha)
-  if (alpha !== undefined && alpha < 1) ctx.globalAlpha = alpha;
-  ctx.drawImage(_sprOff, 0, 0, iw, ih, dx, dy, iw, ih);
-  if (alpha !== undefined && alpha < 1) ctx.globalAlpha = 1;
+  // Blit to main canvas (with optional death-fade alpha + per-column clip)
+  const fadeOn = (alpha !== undefined && alpha < 1);
+  if (fadeOn) ctx.globalAlpha = alpha;
+  if (ranges && ranges.length) {
+    for (let r = 0; r < ranges.length; r++) {
+      const c0 = ranges[r][0], c1 = ranges[r][1];
+      const sw = c1 - c0;
+      if (sw <= 0) continue;
+      // src strip from offscreen, dest strip on main canvas
+      ctx.drawImage(_sprOff, c0, 0, sw, ih, dx + c0, dy, sw, ih);
+    }
+  } else {
+    ctx.drawImage(_sprOff, 0, 0, iw, ih, dx, dy, iw, ih);
+  }
+  if (fadeOn) ctx.globalAlpha = 1;
 }

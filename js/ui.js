@@ -78,18 +78,60 @@ function drawMenuChoices(startY) {
   const W=canvas.width;
   const pal=chPal ? chPal() : {accent:'#f44'};
   ctx.textAlign='center'; ctx.font='bold 20px "Courier New"';
-  const spacing=42;
+  // Tighter spacing for OPTIONS (more rows now); regular spacing elsewhere.
+  const spacing = (gameState===STATE.OPTIONS) ? 34 : 42;
   for (let i=0;i<menuChoices.length;i++) {
     const c=menuChoices[i], y=startY+i*spacing, sel=i===menuIndex;
-    const bw=380, bx=W/2-bw/2;
+    const bw=440, bx=W/2-bw/2;
     if (c.kind==='slider') {
+      // Label on left
+      ctx.font='bold 14px "Courier New"';
       ctx.fillStyle=sel?pal.accent:'#999'; ctx.textAlign='left';
-      ctx.fillText(c.label,bx,y+14); ctx.textAlign='center';
-      const sx=bx+182,sw=160;
-      ctx.fillStyle='#1a1a1a'; ctx.fillRect(sx,y,sw,15);
-      ctx.fillStyle=sel?pal.accent:'#3a6a3a'; ctx.fillRect(sx,y,sw*c.get(),15);
-      ctx.strokeStyle=sel?pal.accent:'#444'; ctx.lineWidth=1; ctx.strokeRect(sx,y,sw,15);
-      c._rect={x:sx,y,w:sw,h:17};
+      ctx.fillText(c.label,bx,y+12); ctx.textAlign='center';
+      // Slider bar on right
+      const sx=bx+200, sw=180;
+      ctx.fillStyle='#1a1a1a'; ctx.fillRect(sx,y,sw,14);
+      ctx.fillStyle=sel?pal.accent:'#3a6a3a'; ctx.fillRect(sx,y,sw*c.get(),14);
+      ctx.strokeStyle=sel?pal.accent:'#444'; ctx.lineWidth=1; ctx.strokeRect(sx,y,sw,14);
+      // Numeric/percent display
+      ctx.font='bold 11px "Courier New"';
+      ctx.fillStyle=sel?'#fff':'#aaa';
+      const disp = c.getDisplay ? c.getDisplay() : Math.round(c.get()*100)+'%';
+      ctx.fillText(disp, sx+sw+30, y+12);
+      ctx.font='bold 20px "Courier New"';
+      c._rect={x:sx,y,w:sw,h:16};
+    } else if (c.kind==='toggle') {
+      ctx.font='bold 14px "Courier New"';
+      ctx.fillStyle=sel?pal.accent:'#999'; ctx.textAlign='left';
+      ctx.fillText(c.label,bx,y+12); ctx.textAlign='center';
+      const on = !!c.get();
+      const tx=bx+260, tw=80, th=18;
+      ctx.fillStyle = on ? '#2a6a2a' : '#3a1010';
+      ctx.fillRect(tx, y-2, tw, th);
+      ctx.strokeStyle=sel?pal.accent:'#444'; ctx.lineWidth=1;
+      ctx.strokeRect(tx+0.5, y-1.5, tw-1, th-1);
+      ctx.fillStyle = on ? '#9f9' : '#f88';
+      ctx.font='bold 12px "Courier New"';
+      ctx.fillText(on?'ON':'OFF', tx+tw/2, y+11);
+      ctx.font='bold 20px "Courier New"';
+      c._rect={x:tx, y:y-2, w:tw, h:th};
+    } else if (c.kind==='choice') {
+      ctx.font='bold 14px "Courier New"';
+      ctx.fillStyle=sel?pal.accent:'#999'; ctx.textAlign='left';
+      ctx.fillText(c.label,bx,y+12); ctx.textAlign='center';
+      // Value with arrows
+      const cx=bx+320;
+      ctx.fillStyle=sel?'#fff':'#aaa';
+      ctx.font='bold 13px "Courier New"';
+      if (sel) {
+        ctx.fillStyle=pal.accent;
+        ctx.fillText('‹', cx-58, y+12);
+        ctx.fillText('›', cx+58, y+12);
+      }
+      ctx.fillStyle = (c.getColor && c.getColor()) || (sel?'#fff':'#aaa');
+      ctx.fillText(c.get(), cx, y+12);
+      ctx.font='bold 20px "Courier New"';
+      c._rect={x:cx-60,y:y-4,w:120,h:22};
     } else {
       if (sel) {
         ctx.fillStyle='rgba(255,40,40,0.14)'; ctx.fillRect(bx,y-22,bw,30);
@@ -190,10 +232,10 @@ function drawOptionsScreen() {
     drawMenuBackground();
   }
   ctx.textAlign='center';
-  ctx.fillStyle='#f44'; ctx.font='bold 44px "Courier New"'; ctx.fillText('OPTIONS',W/2,H*0.20);
+  ctx.fillStyle='#f44'; ctx.font='bold 36px "Courier New"'; ctx.fillText('OPTIONS',W/2,H*0.10);
   ctx.fillStyle='#666'; ctx.font='12px "Courier New"';
-  ctx.fillText('← →  adjust   ENTER  select   ESC  back',W/2,H*0.28);
-  drawMenuChoices(H*0.38);
+  ctx.fillText('← →  adjust   ENTER  toggle   ESC  back',W/2,H*0.16);
+  drawMenuChoices(H*0.22);
   ctx.textAlign='start';
 }
 
@@ -314,20 +356,67 @@ function drawLevelEndScreen() {
     ctx.fillStyle='#aaa'; ctx.font='15px "Courier New"'; ctx.fillText(currentLevelData.name,W/2,H*0.33);
   }
 
-  // Stats
+  // ── STATISTICS PANEL ─────────────────────────────────────
   ctx.strokeStyle='rgba(255,255,255,0.12)'; ctx.lineWidth=1;
-  ctx.beginPath(); ctx.moveTo(W*0.25,H*0.42); ctx.lineTo(W*0.75,H*0.42); ctx.stroke();
-  ctx.fillStyle='#fff'; ctx.font='bold 16px "Courier New"';
-  ctx.fillText(`ENEMIES SLAIN  ${levelKills} / ${enemies.length}`,W/2,H*0.49);
-  ctx.fillText(`HP  ${player.hp}/${player.maxHp}   ARMOR  ${Math.round(player.armor)}`,W/2,H*0.56);
-  ctx.fillStyle='#666'; ctx.font='12px "Courier New"';
-  ctx.fillText(`CAREER KILLS  ${save.totalKills||0}`,W/2,H*0.62);
+  ctx.beginPath(); ctx.moveTo(W*0.20,H*0.40); ctx.lineTo(W*0.80,H*0.40); ctx.stroke();
+
+  // Pull stats from polish module (resetRunStats() seeded these)
+  const elapsed = (typeof runElapsedSec === 'function') ? runElapsedSec() : 0;
+  const mins = Math.floor(elapsed / 60);
+  const secs = (elapsed % 60).toFixed(1);
+  const timeStr = (mins>0 ? mins+'m ' : '') + secs + 's';
+  const accPct = (_runStats && _runStats.shotsFired>0)
+    ? Math.min(100, Math.round(_runStats.shotsHit / _runStats.shotsFired * 100)) : 0;
+  const dmg = _runStats ? _runStats.damageTaken : 0;
+  const best = save.bestTimes && save.bestTimes[levelNum];
+  const isNewBest = best && Math.abs(best - elapsed) < 0.05;
+
+  // Two-column stats grid
+  const colL = W*0.30, colR = W*0.70;
+  ctx.font='bold 14px "Courier New"'; ctx.fillStyle='#aaa'; ctx.textAlign='left';
+  ctx.fillText('ENEMIES SLAIN', colL, H*0.46);
+  ctx.fillText('TIME',          colL, H*0.52);
+  ctx.fillText('ACCURACY',      colL, H*0.58);
+  ctx.fillText('DAMAGE TAKEN',  colL, H*0.64);
+  ctx.font='bold 16px "Courier New"'; ctx.fillStyle='#fff'; ctx.textAlign='right';
+  ctx.fillText(`${levelKills} / ${enemies.length}`, colR, H*0.46);
+  ctx.fillText(timeStr,                              colR, H*0.52);
+  ctx.fillStyle = accPct>=85 ? '#7fd' : accPct>=60 ? '#fff' : '#bbb';
+  ctx.fillText(accPct + '%',                         colR, H*0.58);
+  ctx.fillStyle = dmg===0 ? '#7fd' : dmg<50 ? '#fff' : '#fa8';
+  ctx.fillText(dmg.toFixed(0),                       colR, H*0.64);
+
+  ctx.textAlign='center';
+  // Best-time badge
+  if (best) {
+    const bestStr = (best/60>=1 ? Math.floor(best/60)+'m ' : '') + (best%60).toFixed(1) + 's';
+    ctx.fillStyle = isNewBest ? '#ff4' : '#777'; ctx.font = isNewBest ? 'bold 13px "Courier New"' : '13px "Courier New"';
+    ctx.fillText(isNewBest ? `★  NEW BEST: ${bestStr}` : `BEST: ${bestStr}`, W/2, H*0.69);
+  }
+  // Medals row
+  const medals = [];
+  if (dmg === 0)                                          medals.push(['NO HITS', '#7fd']);
+  if (_runStats && _runStats.shotsFired>=10 && accPct>=85) medals.push(['SHARPSHOOTER', '#fc4']);
+  if (elapsed < 90)                                       medals.push(['SPEEDRUN', '#fa4']);
+  if (save.options.difficulty === 'nightmare')            medals.push(['NIGHTMARE', '#f44']);
+  if (medals.length) {
+    ctx.font='bold 11px "Courier New"';
+    let mx = W/2 - (medals.length*98)/2 + 49;
+    for (const [label, col] of medals) {
+      ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(mx-44, H*0.72-10, 88, 18);
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(mx-43.5, H*0.72-9.5, 87, 17);
+      ctx.fillStyle = col; ctx.fillText(label, mx, H*0.72+3);
+      mx += 98;
+    }
+  }
+  ctx.fillStyle='#555'; ctx.font='10px "Courier New"';
+  ctx.fillText(`CAREER KILLS  ${save.totalKills||0}`,W/2,H*0.78);
 
   if (!isFinal&&!isChFin) {
     const next=CAMPAIGN[levelNum];
     if (next) {
-      ctx.beginPath(); ctx.moveTo(W*0.25,H*0.67); ctx.lineTo(W*0.75,H*0.67); ctx.stroke();
-      ctx.fillStyle=pal.accent; ctx.font='13px "Courier New"'; ctx.fillText('NEXT: '+next.name,W/2,H*0.73);
+      ctx.beginPath(); ctx.moveTo(W*0.25,H*0.81); ctx.lineTo(W*0.75,H*0.81); ctx.stroke();
+      ctx.fillStyle=pal.accent; ctx.font='13px "Courier New"'; ctx.fillText('NEXT: '+next.name,W/2,H*0.84);
     }
   }
 
@@ -349,12 +438,27 @@ function drawGameOverScreen() {
   ctx.textAlign='center';
   const t=performance.now()*0.003;
   ctx.fillStyle=`rgb(${180+Math.sin(t)*40|0},0,0)`;
-  ctx.font='bold 66px "Courier New"'; ctx.fillText('YOU HAVE FALLEN',W/2,H*0.28);
-  ctx.fillStyle='#888'; ctx.font='16px "Courier New"';
-  ctx.fillText(currentLevelData.chapterLabel+'  ·  '+currentLevelData.name,W/2,H*0.41);
-  ctx.fillStyle='#555'; ctx.font='13px "Courier New"';
-  ctx.fillText(`KILLS THIS RUN: ${levelKills}`,W/2,H*0.50);
-  drawMenuChoices(H*0.64);
+  ctx.font='bold 66px "Courier New"'; ctx.fillText('YOU HAVE FALLEN',W/2,H*0.24);
+
+  // Killer attribution — read last damage source from polish module
+  const k = (typeof getKiller === 'function') ? getKiller() : null;
+  if (k) {
+    ctx.fillStyle='#f88'; ctx.font='bold 17px "Courier New"';
+    ctx.fillText(`SLAIN BY ${k.name.toUpperCase()}`, W/2, H*0.34);
+  }
+  ctx.fillStyle='#888'; ctx.font='15px "Courier New"';
+  ctx.fillText(currentLevelData.chapterLabel+'  ·  '+currentLevelData.name,W/2,H*0.42);
+
+  // Run summary stats
+  const elapsed = (typeof runElapsedSec === 'function') ? runElapsedSec() : 0;
+  const accPct  = (_runStats && _runStats.shotsFired>0)
+    ? Math.min(100, Math.round(_runStats.shotsHit / _runStats.shotsFired * 100)) : 0;
+  ctx.fillStyle='#777'; ctx.font='12px "Courier New"';
+  ctx.fillText(
+    `KILLS  ${levelKills}     TIME  ${elapsed.toFixed(1)}s     ACCURACY  ${accPct}%`,
+    W/2, H*0.50,
+  );
+  drawMenuChoices(H*0.62);
   ctx.textAlign='start';
 }
 

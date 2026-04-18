@@ -86,6 +86,8 @@ const SFX = {
   menuSel:     () => { tone(660,0.08,{type:'square',gain:0.2}); setTimeout(()=>tone(880,0.1,{type:'square',gain:0.2}),40); },
   empty:       () => tone(120,0.05,{type:'square',gain:0.15}),
   doorOpen:    () => { tone(120,0.3,{type:'sawtooth',gain:0.3,slide:2}); noiseBurst(0.2,{gain:0.15,lowpass:600}); },
+  // Crisp double-tick for hit confirmation; very short so it stacks well
+  hitMarker:   () => { tone(1800,0.025,{type:'square',gain:0.18}); setTimeout(()=>tone(1400,0.020,{type:'square',gain:0.14}),18); },
 };
 
 // ── Music patterns ──────────────────────────────────────────

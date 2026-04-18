@@ -20,6 +20,7 @@ function fire() {
   }
   player.fireCooldown = w.cooldown;
   player.muzzle = 0.08;
+  noteShotFired();
   // Weapon recoil shake: heavy weapons kick harder
   if (player.weapon === 1) addShake(0.20);       // shotgun
   else if (player.weapon === 3) addShake(0.15);  // rocket launcher
@@ -76,6 +77,10 @@ function damageEnemy(e, dmg, hx, hy) {
   e.hp  -= dmg;
   e.hurt = 0.2;
   SFX.enemyHit();
+  // Polish: track hit, flash hit-marker, push damage number
+  noteShotHit();
+  pushDamageNumber(e.x, e.y - 0.3, dmg, e.isBoss);
+  if (save.options.hitMarkers) flashHitMarker(e.hp <= 0);
   for (let k = 0; k < 6; k++)
     particles.push({ x:hx, y:hy, vx:(Math.random()-0.5)*2, vy:(Math.random()-0.5)*2, life:0.4, color: e.isBoss ? '#f80' : '#f44' });
 
@@ -83,8 +88,11 @@ function damageEnemy(e, dmg, hx, hy) {
     e.dead = true; e.deathTimer = 0;
     levelKills++;
     save.totalKills = (save.totalKills || 0) + 1;
+    trackKill(e.type);
     if (e.isBoss) { SFX.bossDie(); flash(e.name + ' SLAIN!'); }
     else          SFX.enemyDie();
+    // Achievement triggers — kill milestones and boss-specific
+    checkAchievements({ event:'kill', killedType:e.type, killedBoss:e.isBoss?e.type:null });
   }
 }
 
@@ -120,6 +128,7 @@ function explode(x, y, dmg, radius, hitWx=-1, hitWy=-1) {
           vx:(Math.random()-0.5)*5, vy:(Math.random()-0.5)*5,
           life:0.5+Math.random()*0.4, color:k%3?'#888':'#aaa',
         });
+        checkAchievements({ event:'wallbroken' });
       }
       // First hit: crack state visible via wallHP===1 check in render.js
     }
@@ -135,11 +144,18 @@ function enemyFire(e) {
     vy: dy/dist * e.projSpeed,
     dmg: e.projDmg, life: 3,
     color: e.isBoss ? '#f80' : '#a4f',
+    // Tag projectile with shooter info so death can be attributed
+    sourceType: e.type, sourceName: e.name || e.type,
   });
   SFX.fireball();
 }
 
-function damagePlayer(dmg) {
+function damagePlayer(dmg, sourceEnemy) {
+  // HEALTH cheat — full invincibility, but still register the hit visually
+  if (typeof godMode !== 'undefined' && godMode) {
+    player.hurtFlash = 0.4;
+    return;
+  }
   if (player.shielding && player.armor > 0) {
     // Shield blocks 85% — armor takes 1.4× the absorbed damage (active parry cost)
     const blocked = dmg * 0.85;
@@ -155,5 +171,7 @@ function damagePlayer(dmg) {
     addShake(0.5);
   }
   SFX.playerHurt();
+  noteDamageTaken(dmg);
+  if (sourceEnemy) noteKiller(sourceEnemy);
   if (player.hp <= 0) gameOver();
 }

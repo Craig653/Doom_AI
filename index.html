@@ -2,12 +2,27 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1a0000">
+<meta name="description" content="LABYRINTH OF AZATHOR — a single-file Doom-style raycasting FPS. 3 chapters, 15 levels, 6 bosses, 4 weapons. Built with Canvas 2D and Web Audio.">
+<meta name="keywords" content="doom, raycasting, fps, html5 game, canvas, retro, indie, labyrinth, azathor">
+<meta name="author" content="Opus Games">
+
+<!-- Open Graph / Steam-friendly social card -->
+<meta property="og:title" content="LABYRINTH OF AZATHOR">
+<meta property="og:type" content="website">
+<meta property="og:description" content="A single-file descent into the pit. 15 hand-crafted raycast levels, 6 demonic bosses, four weapons of war.">
+<meta property="og:site_name" content="Labyrinth of Azathor">
+
 <title>LABYRINTH OF AZATHOR</title>
 <style>
   html, body {
     margin:0; padding:0; height:100%; background:#000;
     color:#eee; font-family:"Courier New",monospace; overflow:hidden;
     user-select:none;
+    -webkit-user-select:none;
+    -webkit-tap-highlight-color:transparent;
+    overscroll-behavior:none;
   }
   #wrap {
     position:relative; width:100vw; height:100vh;
@@ -24,13 +39,16 @@
     position:absolute; bottom:8px; left:50%;
     transform:translateX(-50%);
     font-size:11px; color:#666; pointer-events:none;
+    text-shadow:0 0 4px #000;
   }
+  /* Hide hint once gameplay begins (script removes class on first interaction) */
+  body.in-play #hint { opacity:0; transition:opacity 0.6s; }
 </style>
 </head>
 <body>
 <div id="wrap">
   <canvas id="c" width="960" height="600"></canvas>
-  <div id="hint">WASD move · Shift sprint/shield · Mouse look · Click/Space fire · 1-4 weapons · Q/E cycle · Tab tracker · M map · ESC pause</div>
+  <div id="hint">WASD move · Shift sprint/shield · Mouse look · Click/Space fire · 1-4 weapons · Q/E cycle · Tab tracker · M map · F5 quicksave · F9 quickload · ESC pause</div>
 </div>
 
 <!--
@@ -45,6 +63,7 @@
 <script src="js/maze.js"></script>         <!-- generateMaze, floodFillOpen, entities  -->
 <script src="js/combat.js"></script>       <!-- fire, damage, projectiles              -->
 <script src="js/sprites.js"></script>      <!-- sprite loader, getSpriteDir, hurt-tint -->
+<script src="js/polish.js"></script>       <!-- difficulty, achievements, toasts, etc. -->
 <script src="js/render.js"></script>       <!-- castRay, drawWorld, HUD, minimap       -->
 <script src="js/ui.js"></script>           <!-- all menu / screen draw functions       -->
 <script src="js/game.js"></script>         <!-- canvas, save, player, loop — boots app -->
