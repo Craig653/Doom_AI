@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>LABYRINTH OF AZATHOR</title>
+<style>
+  html, body {
+    margin:0; padding:0; height:100%; background:#000;
+    color:#eee; font-family:"Courier New",monospace; overflow:hidden;
+    user-select:none;
+  }
+  #wrap {
+    position:relative; width:100vw; height:100vh;
+    display:flex; align-items:center; justify-content:center;
+  }
+  canvas {
+    background:#000; display:block;
+    image-rendering:pixelated;
+    image-rendering:crisp-edges;
+    box-shadow:0 0 40px rgba(100,20,20,0.6);
+    cursor:crosshair;
+  }
+  #hint {
+    position:absolute; bottom:8px; left:50%;
+    transform:translateX(-50%);
+    font-size:11px; color:#666; pointer-events:none;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="960" height="600"></canvas>
+  <div id="hint">WASD move · Shift sprint/shield · Mouse look · Click/Space fire · 1-4 weapons · Q/E cycle · Tab tracker · M map · ESC pause</div>
+</div>
+
+<!--
+  Load order matters: each file can reference symbols from files loaded before it,
+  but only inside function bodies (which execute after all scripts have run).
+  Initialization code that calls functions must come last (game.js).
+-->
+<script src="js/constants.js"></script>   <!-- STATE, WEAPONS, ENEMY_TYPES          -->
+<script src="js/audio.js"></script>        <!-- SFX, music engine                     -->
+<script src="js/textures.js"></script>     <!-- TEX_SIZE, textures, buildTextures      -->
+<script src="js/campaign.js"></script>     <!-- CAMPAIGN[15], chapter helpers          -->
+<script src="js/maze.js"></script>         <!-- generateMaze, floodFillOpen, entities  -->
+<script src="js/combat.js"></script>       <!-- fire, damage, projectiles              -->
+<script src="js/sprites.js"></script>      <!-- sprite loader, getSpriteDir, hurt-tint -->
+<script src="js/render.js"></script>       <!-- castRay, drawWorld, HUD, minimap       -->
+<script src="js/ui.js"></script>           <!-- all menu / screen draw functions       -->
+<script src="js/game.js"></script>         <!-- canvas, save, player, loop — boots app -->
+
+</body>
+</html>

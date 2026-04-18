@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dir \"C:\\\\Users\\\\Craig\\\\Desktop\\\\Opus_test\\\\\" /b && echo --- && dir \"C:\\\\Users\\\\Craig\\\\Desktop\\\\Opus_test\\\\js\\\\\" /b)",
+      "Read(//mnt/c/Users/Craig/Desktop/**)",
+      "Read(//mnt/c/Users/Craig/Desktop/Opus_test/**)",
+      "mcp__pixellab__create_character",
+      "mcp__pixellab__get_character",
+      "mcp__pixellab__create_map_object",
+      "mcp__pixellab__animate_character"
+    ]
+  }
+}
